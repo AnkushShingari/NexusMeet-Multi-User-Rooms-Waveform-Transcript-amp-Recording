@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NexusMeet | Multi-User Rooms, Waveform, Transcript &amp; Recording</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="./styles.css">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        slate: {
+                            850: '#151d2e',
+                            950: '#070b14',
+                        }
+                    }
+                }
+            }
+        };
+    </script>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="fixed top-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- ===================================================================== -->
+    <!-- LOBBY / ROOM JOIN & SCHEDULE VIEW                                   -->
+    <!-- ===================================================================== -->
+    <main id="lobby-view" class="min-h-screen flex items-center justify-center p-4 sm:p-6 relative overflow-hidden">
+        <div class="absolute -top-32 -left-32 w-96 h-96 bg-indigo-600/15 rounded-full blur-3xl pointer-events-none"></div>
+        <div class="absolute -bottom-32 -right-32 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"></div>
+
+        <div class="w-full max-w-xl bg-slate-900/90 backdrop-blur-xl border border-slate-800/80 rounded-3xl shadow-2xl p-6 sm:p-8 relative z-10">
+            <!-- Brand Header -->
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+                <div class="flex items-center gap-3">
+                    <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-lg shadow-indigo-600/25">
+                        <i data-lucide="video" class="w-6 h-6 text-white"></i>
+                    </div>
+                    <div>
+                        <h1 class="text-xl font-bold tracking-tight text-white">NexusMeet</h1>
+                        <p class="text-xs text-slate-400">Local Multi-User Rooms, Transcripts &amp; Recording</p>
+                    </div>
+                </div>
+                <button type="button" id="generate-room-btn"
+                    class="text-xs font-medium px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700/80 transition flex items-center gap-1.5">
+                    <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                    <span>Random Room</span>
+                </button>
+            </div>
+
+            <!-- Invite Banner -->
+            <div id="invite-banner" class="hidden mb-4 p-3.5 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 flex items-start gap-3">
+                <div class="w-8 h-8 rounded-xl bg-indigo-500/20 text-indigo-300 flex items-center justify-center shrink-0 mt-0.5">
+                    <i data-lucide="link" class="w-4 h-4"></i>
+                </div>
+                <div class="text-xs leading-relaxed">
+                    <p class="font-semibold text-indigo-200">You've been invited to a room!</p>
+                    <p id="invite-banner-details" class="text-indigo-300/80 mt-0.5">Room details pre-filled. Enter your display name to join.</p>
+                </div>
+            </div>
+
+            <!-- Local Storage Status Badge -->
+            <div class="mb-5 flex items-center justify-between gap-2 text-xs font-medium px-3.5 py-2.5 rounded-xl bg-slate-850 border border-slate-800 text-slate-400">
+                <div class="flex items-center gap-2">
+                    <span id="auth-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                    <span id="auth-status-text">Local BroadcastChannel mesh ready (No MongoDB • No WebSocket)</span>
+                </div>
+                <span class="text-[11px] text-indigo-400 font-medium">Local Storage</span>
+            </div>
+
+            <!-- Error Alert Box -->
+            <div id="lobby-error" class="hidden mb-5 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5">
+                <i data-lucide="alert-circle" class="w-4 h-4 text-rose-400 shrink-0 mt-0.5"></i>
+                <span id="lobby-error-text"></span>
+            </div>
+
+            <!-- Join / Host / Schedule Form -->
+            <form id="join-room-form" class="space-y-4">
+                <div>
+                    <label for="display-name" class="block text-xs font-medium text-slate-300 mb-1.5">Your Display Name</label>
+                    <input type="text" id="display-name" required maxlength="32" placeholder="e.g. Alex Rivera"
+                        class="w-full px-4 py-3 rounded-xl bg-slate-950/80 border border-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none text-sm text-white placeholder-slate-500 transition">
+                </div>
+
+                <!-- Room Name (Display Title) + Room ID (Required Login Key) -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label for="room-name" class="block text-xs font-medium text-slate-300 mb-1.5">
+                            Room Name <span class="text-slate-500 font-normal">(Title)</span>
+                        </label>
+                        <input type="text" id="room-name" maxlength="50" placeholder="e.g. Weekly Product Sync"
+                            class="w-full px-4 py-3 rounded-xl bg-slate-950/80 border border-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none text-sm text-white placeholder-slate-500 transition">
+                    </div>
+
+                    <div>
+                        <label for="room-id" class="block text-xs font-medium text-slate-300 mb-1.5">
+                            Room ID <span class="text-rose-400">*</span>
+                        </label>
+                        <input type="text" id="room-id" required maxlength="40" placeholder="e.g. prod-sync-101"
+                            class="w-full px-4 py-3 rounded-xl bg-slate-950/80 border border-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none text-sm text-white font-mono placeholder-slate-500 transition">
+                    </div>
+                </div>
+
+                <!-- Room Password -->
+                <div>
+                    <label for="room-password" class="block text-xs font-medium text-slate-300 mb-1.5">Room Password</label>
+                    <div class="relative">
+                        <input type="password" id="room-password" required maxlength="64" placeholder="••••••••"
+                            class="w-full pl-4 pr-10 py-3 rounded-xl bg-slate-950/80 border border-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none text-sm text-white placeholder-slate-500 transition">
+                        <button type="button" id="toggle-password-vis" title="Show or hide password"
+                            class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 transition">
+                            <i id="eye-open" data-lucide="eye" class="w-4 h-4"></i>
+                            <i id="eye-closed" data-lucide="eye-off" class="w-4 h-4 hidden"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Schedule Meeting Option -->
+                <div class="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800/90 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <label for="enable-schedule-toggle" class="flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer">
+                            <i data-lucide="calendar-clock" class="w-4 h-4 text-indigo-400"></i>
+                            <span>Schedule Meeting Time</span>
+                        </label>
+                        <input type="checkbox" id="enable-schedule-toggle"
+                            class="w-4 h-4 rounded accent-indigo-500 cursor-pointer">
+                    </div>
+
+                    <div id="schedule-fields" class="hidden grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                        <div class="sm:col-span-2">
+                            <label for="schedule-datetime" class="block text-[11px] text-slate-400 mb-1">Start Date &amp; Time</label>
+                            <input type="datetime-local" id="schedule-datetime"
+                                class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 focus:border-indigo-500 focus:outline-none text-xs text-white">
+                        </div>
+                        <div>
+                            <label for="schedule-duration" class="block text-[11px] text-slate-400 mb-1">Duration (mins)</label>
+                            <input type="number" id="schedule-duration" min="5" max="480" value="30"
+                                class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 focus:border-indigo-500 focus:outline-none text-xs text-white">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Saved & Scheduled Rooms (Browser LocalStorage) -->
+                <div id="saved-rooms-section" class="hidden p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800/80 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                            <i data-lucide="bookmark" class="w-3.5 h-3.5 text-indigo-400"></i>
+                            Saved &amp; Scheduled Rooms
+                        </span>
+                        <button type="button" id="clear-saved-rooms-btn" class="text-[11px] text-slate-500 hover:text-rose-400 transition">
+                            Clear
+                        </button>
+                    </div>
+                    <div id="saved-rooms-list" class="space-y-1.5 max-h-32 overflow-y-auto"></div>
+                </div>
+
+                <!-- Lobby Quick-Share Link Preview -->
+                <div id="lobby-quick-share" class="hidden p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800/90 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">1-Click Direct Invite Link</span>
+                        <button type="button" id="lobby-copy-link-btn"
+                            class="text-xs font-medium text-indigo-400 hover:text-indigo-300 flex items-center gap-1 transition">
+                            <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                            <span>Copy Link</span>
+                        </button>
+                    </div>
+                    <input type="text" id="lobby-direct-link-input" readonly
+                        class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-300 font-mono focus:outline-none">
+                    <div>
+                        <label for="lobby-base-url-input" class="block text-[11px] text-slate-400 mb-1">
+                            Public Hosted Base URL (optional—override if testing in a sandbox)
+                        </label>
+                        <input type="url" id="lobby-base-url-input" placeholder="https://your-username.github.io/repo/"
+                            class="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-200 placeholder-slate-600 focus:border-indigo-500 focus:outline-none">
+                    </div>
+                </div>
+
+                <div class="pt-1">
+                    <button type="submit" id="join-submit-btn"
+                        class="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm shadow-lg shadow-indigo-600/25 transition-all flex items-center justify-center gap-2">
+                        <span id="join-btn-text">Join / Host Room</span>
+                        <i id="join-btn-spinner" data-lucide="loader-2" class="w-4 h-4 animate-spin hidden"></i>
+                    </button>
+                </div>
+            </form>
+
+            <p class="mt-5 text-center text-[11px] text-slate-500 leading-relaxed">
+                Enter a descriptive <strong class="text-slate-400">Room Name</strong> and a required <strong class="text-slate-400">Room ID</strong> to log in. Runs locally in your browser with no external backend.
+            </p>
+        </div>
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- ACTIVE MULTI-USER MEETING ROOM VIEW                                   -->
+    <!-- ===================================================================== -->
+    <section id="room-view" class="hidden h-screen flex flex-col bg-slate-950 overflow-hidden">
+        <!-- Top Room Header -->
+        <header class="min-h-16 py-2 px-4 sm:px-6 border-b border-slate-800/80 bg-slate-900/70 backdrop-blur-md flex flex-wrap items-center justify-between gap-2 shrink-0 z-20">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-400 flex items-center justify-center shrink-0">
+                    <i data-lucide="video" class="w-5 h-5"></i>
+                </div>
+                <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h2 id="active-room-title" class="text-sm sm:text-base font-semibold text-white truncate">Room Name</h2>
+                        <span id="active-room-id-pill" class="hidden items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 border border-slate-700">
+                            <span>ID:</span>
+                            <strong id="active-room-id-text"></strong>
+                        </span>
+                        <span id="role-badge" class="hidden sm:inline-flex text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                            Host
+                        </span>
+                        <span id="participant-count-badge" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 flex items-center gap-1">
+                            <i data-lucide="users" class="w-3 h-3"></i>
+                            <span id="participant-count-text">1</span>
+                        </span>
+                    </div>
+                    <p id="connection-state-label" class="text-xs text-slate-400 truncate">Local multi-user room active</p>
+                </div>
+            </div>
+
+            <!-- Recording Indicator + Share Controls -->
+            <div class="flex items-center gap-2">
+                <div id="recording-status-pill" class="hidden items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold">
+                    <span class="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
+                    <span>REC</span>
+                    <span id="recording-timer" class="font-mono">00:00</span>
+                </div>
+
+                <button type="button" id="header-copy-invite-btn"
+                    class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700/80 transition flex items-center gap-1.5">
+                    <i data-lucide="copy" class="w-4 h-4 text-indigo-400"></i>
+                    <span class="hidden sm:inline">Copy Invite</span>
+                </button>
+
+                <button type="button" id="open-share-modal-btn"
+                    class="px-3 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-xs font-medium text-indigo-300 border border-indigo-500/30 transition flex items-center gap-1.5">
+                    <i data-lucide="share-2" class="w-4 h-4"></i>
+                    <span>Share Link</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Scheduled Meeting Banner (Displayed when room has a scheduled time) -->
+        <div id="room-schedule-banner" class="hidden px-4 sm:px-6 py-2 bg-indigo-950/60 border-b border-indigo-500/25 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+            <div class="flex items-center gap-2 text-indigo-200">
+                <i data-lucide="calendar-clock" class="w-4 h-4 text-indigo-400 shrink-0"></i>
+                <span id="room-schedule-text">Scheduled session</span>
+            </div>
+            <span id="room-schedule-countdown" class="font-mono font-semibold px-2.5 py-0.5 rounded-lg bg-indigo-500/20 text-indigo-200 border border-indigo-400/25"></span>
+        </div>
+
+        <!-- Main Workspace: Multi-User Video Grid + Chat / Transcript Sidebars -->
+        <div class="flex-1 flex overflow-hidden relative">
+            <!-- Video Grid Area -->
+            <div class="flex-1 p-3 sm:p-5 overflow-y-auto flex items-center justify-center">
+                <div id="video-grid" class="w-full h-full max-w-6xl grid grid-cols-1 gap-4 auto-rows-fr">
+                    <!-- Local Participant Tile -->
+                    <div id="local-tile" class="relative rounded-2xl overflow-hidden bg-slate-900 border border-slate-800/90 shadow-xl flex items-center justify-center min-h-[220px] transition-shadow duration-150">
+                        <video id="local-video" autoplay playsinline muted class="w-full h-full object-cover mirror-video"></video>
+
+                        <!-- Camera Off Overlay -->
+                        <div id="local-cam-off-overlay" class="hidden absolute inset-0 bg-slate-900 flex flex-col items-center justify-center gap-2">
+                            <div id="local-avatar-initials" class="w-20 h-20 rounded-full bg-indigo-600/20 border border-indigo-500/40 text-indigo-300 text-2xl font-bold flex items-center justify-center">
+                                ME
+                            </div>
+                            <span class="text-xs text-slate-400">Camera is off</span>
+                        </div>
+
+                        <!-- Demo Mode Tag -->
+                        <span id="demo-mode-badge" class="hidden absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-medium">
+                            Simulated Stream
+                        </span>
+
+                        <!-- Bottom Name + Tile Waveform + Mic Badge -->
+                        <div class="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
+                            <span id="local-name-badge" class="px-3 py-1.5 rounded-xl bg-slate-950/75 backdrop-blur-md text-xs font-medium text-white border border-white/10 truncate">
+                                You
+                            </span>
+
+                            <div class="flex items-center gap-2">
+                                <!-- Per-Tile Live Mic Waveform -->
+                                <div id="local-tile-waveform" class="h-8 px-2.5 rounded-xl bg-slate-950/75 backdrop-blur-md border border-white/10 flex items-center gap-[3px]">
+                                    <span class="wave-bar w-1 h-1.5 rounded-full bg-emerald-400 transition-all duration-75"></span>
+                                    <span class="wave-bar w-1 h-2.5 rounded-full bg-emerald-400 transition-all duration-75"></span>
+                                    <span class="wave-bar w-1 h-4 rounded-full bg-emerald-400 transition-all duration-75"></span>
+                                    <span class="wave-bar w-1 h-2 rounded-full bg-emerald-400 transition-all duration-75"></span>
+                                    <span class="wave-bar w-1 h-1.5 rounded-full bg-emerald-400 transition-all duration-75"></span>
+                                </div>
+
+                                <span id="local-mic-badge" class="w-8 h-8 rounded-xl bg-slate-950/75 backdrop-blur-md border border-white/10 flex items-center justify-center text-emerald-400">
+                                    <i data-lucide="mic" class="w-4 h-4"></i>
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Live Transcript Sidebar -->
+            <aside id="transcript-sidebar" class="hidden w-full sm:w-80 md:w-96 border-l border-slate-800 bg-slate-900/95 backdrop-blur-xl flex flex-col shrink-0 z-20">
+                <div class="h-14 px-4 border-b border-slate-800 flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="subtitles" class="w-4 h-4 text-emerald-400"></i>
+                        <h3 class="text-sm font-semibold text-white">Live Transcript</h3>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        <button type="button" id="download-transcript-btn" title="Download Transcript (.txt)"
+                            class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1 transition">
+                            <i data-lucide="download" class="w-3.5 h-3.5 text-emerald-400"></i>
+                            <span>Save</span>
+                        </button>
+                        <button type="button" id="close-transcript-btn" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition">
+                            <i data-lucide="x" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="px-4 py-2 bg-slate-950/50 border-b border-slate-800/80 flex items-center justify-between text-xs">
+                    <span id="transcript-status-label" class="text-slate-400">Captions ready</span>
+                    <button type="button" id="toggle-captions-btn"
+                        class="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 font-medium transition">
+                        Start Captions
+                    </button>
+                </div>
+
+                <div id="transcript-entries" class="flex-1 p-4 overflow-y-auto space-y-3 text-xs">
+                    <div id="transcript-empty-hint" class="text-center text-slate-500 py-4 leading-relaxed">
+                        Click <strong class="text-slate-300">Start Captions</strong> to transcribe spoken words live using your browser's speech recognition.
+                    </div>
+                </div>
+
+                <div id="transcript-interim-box" class="hidden px-4 py-2.5 border-t border-slate-800 bg-slate-950/80 text-xs text-indigo-300 italic truncate"></div>
+            </aside>
+
+            <!-- Multi-User In-Call Chat Sidebar -->
+            <aside id="chat-sidebar" class="hidden w-full sm:w-80 md:w-96 border-l border-slate-800 bg-slate-900/95 backdrop-blur-xl flex flex-col shrink-0 z-20">
+                <div class="h-14 px-4 border-b border-slate-800 flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="message-square" class="w-4 h-4 text-indigo-400"></i>
+                        <h3 class="text-sm font-semibold text-white">Room Chat</h3>
+                    </div>
+                    <button type="button" id="close-chat-btn" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition">
+                        <i data-lucide="x" class="w-4 h-4"></i>
+                    </button>
+                </div>
+
+                <div id="chat-messages" class="flex-1 p-4 overflow-y-auto space-y-3">
+                    <div class="text-center text-xs text-slate-500 py-2">
+                        Multi-user group chat active for everyone in this room.
+                    </div>
+                </div>
+
+                <form id="chat-form" class="p-3 border-t border-slate-800 bg-slate-950/60 flex items-center gap-2">
+                    <input type="text" id="chat-input" autocomplete="off" maxlength="500" placeholder="Message everyone in room..."
+                        class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 focus:border-indigo-500 focus:outline-none text-sm text-white placeholder-slate-500">
+                    <button type="submit"
+                        class="p-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white transition shrink-0">
+                        <i data-lucide="send" class="w-4 h-4"></i>
+                    </button>
+                </form>
+            </aside>
+        </div>
+
+        <!-- Bottom Control Bar with Waveform, Transcript, Recording & Leave -->
+        <footer class="min-h-20 py-2 px-3 sm:px-4 border-t border-slate-800/80 bg-slate-900/80 backdrop-blur-md flex flex-wrap items-center justify-center gap-2 sm:gap-3 shrink-0 z-20">
+            <!-- Toggle Mic -->
+            <button type="button" id="btn-toggle-mic" title="Toggle Microphone"
+                class="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700/80 text-white flex items-center justify-center transition">
+                <i id="icon-mic-on" data-lucide="mic" class="w-5 h-5"></i>
+                <i id="icon-mic-off" data-lucide="mic-off" class="w-5 h-5 hidden text-rose-400"></i>
+            </button>
+
+            <!-- Dedicated Live Mic Waveform Visualizer Meter -->
+            <div id="dock-waveform-meter" title="Live Microphone Input Level"
+                class="hidden sm:flex items-center gap-1 h-11 px-3 rounded-2xl bg-slate-950/90 border border-slate-800">
+                <span class="dock-wave-bar w-1 h-2 rounded-full bg-indigo-400 transition-all duration-75"></span>
+                <span class="dock-wave-bar w-1 h-3 rounded-full bg-indigo-400 transition-all duration-75"></span>
+                <span class="dock-wave-bar w-1 h-5 rounded-full bg-emerald-400 transition-all duration-75"></span>
+                <span class="dock-wave-bar w-1 h-7 rounded-full bg-emerald-400 transition-all duration-75"></span>
+                <span class="dock-wave-bar w-1 h-5 rounded-full bg-emerald-400 transition-all duration-75"></span>
+                <span class="dock-wave-bar w-1 h-3 rounded-full bg-indigo-400 transition-all duration-75"></span>
+                <span class="dock-wave-bar w-1 h-2 rounded-full bg-indigo-400 transition-all duration-75"></span>
+            </div>
+
+            <!-- Toggle Camera -->
+            <button type="button" id="btn-toggle-cam" title="Toggle Camera"
+                class="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700/80 text-white flex items-center justify-center transition">
+                <i id="icon-cam-on" data-lucide="video" class="w-5 h-5"></i>
+                <i id="icon-cam-off" data-lucide="video-off" class="w-5 h-5 hidden text-rose-400"></i>
+            </button>
+
+            <!-- Toggle Screen Share -->
+            <button type="button" id="btn-toggle-screen" title="Share Screen"
+                class="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700/80 text-white flex items-center justify-center transition">
+                <i data-lucide="monitor-up" class="w-5 h-5"></i>
+            </button>
+
+            <!-- Toggle Live Transcript -->
+            <button type="button" id="btn-toggle-transcript" title="Live Transcript"
+                class="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700/80 text-white flex items-center justify-center transition">
+                <i data-lucide="subtitles" class="w-5 h-5"></i>
+            </button>
+
+            <!-- Toggle Call Recording -->
+            <button type="button" id="btn-toggle-record" title="Record Call (.webm)"
+                class="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700/80 text-white flex items-center justify-center transition">
+                <i id="icon-record-idle" data-lucide="disc" class="w-5 h-5 text-rose-400"></i>
+                <i id="icon-record-active" data-lucide="square" class="w-5 h-5 hidden text-rose-500"></i>
+            </button>
+
+            <!-- Toggle Chat -->
+            <button type="button" id="btn-toggle-chat" title="Toggle Group Chat"
+                class="relative w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700/80 text-white flex items-center justify-center transition">
+                <i data-lucide="message-square" class="w-5 h-5"></i>
+                <span id="chat-unread-dot" class="hidden absolute top-2.5 right-2.5 w-2.5 h-2.5 rounded-full bg-indigo-500 ring-2 ring-slate-900"></span>
+            </button>
+
+            <!-- Leave Room -->
+            <button type="button" id="btn-leave-room" title="Leave Call"
+                class="px-4 sm:px-5 h-11 sm:h-12 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-xs sm:text-sm shadow-lg shadow-rose-600/25 flex items-center gap-2 transition">
+                <i data-lucide="phone-off" class="w-4 h-4 sm:w-5 sm:h-5"></i>
+                <span>Leave</span>
+            </button>
+        </footer>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- SHARE / INVITE MODAL                                                  -->
+    <!-- ===================================================================== -->
+    <div id="share-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl p-6 space-y-5 max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between">
+                <div>
+                    <h3 class="text-base font-bold text-white">Invite Participants</h3>
+                    <p class="text-xs text-slate-400">Share the Room ID, password, or direct invite link</p>
+                </div>
+                <button type="button" id="close-share-modal-btn" class="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <!-- Optional Base URL Override -->
+            <div>
+                <label for="modal-base-url-input" class="block text-[11px] font-medium text-slate-400 mb-1">
+                    Public Hosted Base URL (optional—for testing in a sandbox)
+                </label>
+                <input type="url" id="modal-base-url-input" placeholder="https://your-username.github.io/repo/"
+                    class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 placeholder-slate-600 focus:border-indigo-500 focus:outline-none">
+            </div>
+
+            <!-- 1-Click Direct Link -->
+            <div class="space-y-1.5">
+                <div class="flex items-center justify-between">
+                    <label class="text-xs font-medium text-slate-300">1-Click Direct Join Link (Includes Room ID &amp; Password)</label>
+                    <button type="button" id="copy-direct-link-btn" class="text-xs font-medium text-indigo-400 hover:text-indigo-300">Copy</button>
+                </div>
+                <input type="text" id="modal-direct-link" readonly
+                    class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-slate-300 focus:outline-none">
+            </div>
+
+            <!-- Standard Room Link -->
+            <div class="space-y-1.5">
+                <div class="flex items-center justify-between">
+                    <label class="text-xs font-medium text-slate-300">Standard Room Link (Room ID Pre-filled)</label>
+                    <button type="button" id="copy-room-link-btn" class="text-xs font-medium text-indigo-400 hover:text-indigo-300">Copy</button>
+                </div>
+                <input type="text" id="modal-room-link" readonly
+                    class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-slate-300 focus:outline-none">
+            </div>
+
+            <!-- QR Code Preview -->
+            <div class="flex items-center gap-4 p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800">
+                <img id="modal-qr-image" alt="Invite QR Code" class="w-20 h-20 rounded-xl bg-white p-1 shrink-0">
+                <div class="text-xs space-y-1">
+                    <p class="font-semibold text-slate-200">Scan on Another Device</p>
+                    <p class="text-slate-400 leading-relaxed">Scan to open the room link with Room Name &amp; Room ID pre-filled.</p>
+                </div>
+            </div>
+
+            <!-- Copy Full Invite Message -->
+            <button type="button" id="copy-full-invite-btn"
+                class="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition flex items-center justify-center gap-2">
+                <i data-lucide="copy" class="w-4 h-4"></i>
+                <span>Copy Full Invitation Message</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Hidden Canvases for Fallback Simulated Stream & Call Recording Compositor -->
+    <canvas id="demo-canvas" width="640" height="480" class="hidden"></canvas>
+    <canvas id="record-canvas" width="1280" height="720" class="hidden"></canvas>
+
+    <script src="./app.js"></script>
+</body>
+</html>
