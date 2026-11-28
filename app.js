@@ -120,6 +120,7 @@ const els = {
     localTileWaveform: document.getElementById('local-tile-waveform'),
     localMicBadge: document.getElementById('local-mic-badge'),
     demoModeBadge: document.getElementById('demo-mode-badge'),
+    btnRetryMedia: document.getElementById('btn-retry-media'),
 
     transcriptSidebar: document.getElementById('transcript-sidebar'),
     closeTranscriptBtn: document.getElementById('close-transcript-btn'),
@@ -555,26 +556,127 @@ function createSimulatedVideoStream() {
 async function acquireLocalMedia() {
     state.isDemoMode = false;
     els.demoModeBadge.classList.add('hidden');
+    els.btnRetryMedia.classList.add('hidden');
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         state.isDemoMode = true;
         els.demoModeBadge.classList.remove('hidden');
-        showToast('MediaDevices unavailable. Using simulated video stream.', 'warning');
+        els.btnRetryMedia.classList.remove('hidden');
+        showToast('MediaDevices unavailable (requires HTTPS or localhost). Using simulated stream.', 'warning');
         return createSimulatedVideoStream();
     }
 
     try {
+        // Attempt full HD camera + microphone first
         const stream = await navigator.mediaDevices.getUserMedia({
             video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
             audio: true
         });
         return stream;
     } catch (err) {
-        console.warn('getUserMedia failed, falling back to simulated stream:', err);
-        state.isDemoMode = true;
-        els.demoModeBadge.classList.remove('hidden');
-        showToast('Camera/mic unavailable or blocked. Using simulated stream.', 'warning');
-        return createSimulatedVideoStream();
+        console.warn('Primary getUserMedia failed, trying basic constraints / audio-only fallback:', err);
+
+        // If another tab or app is holding the camera (NotReadableError / OverconstrainedError),
+        // try basic video constraints first, then audio-only + canvas video track.
+        try {
+            const basicVideoStream = await navigator.mediaDevices.getUserMedia({
+                video: true,
+                audio: true
+            });
+            return basicVideoStream;
+        } catch (basicErr) {
+            try {
+                const audioOnlyStream = await navigator.mediaDevices.getUserMedia({
+                    video: false,
+                    audio: true
+                });
+                const simStream = createSimulatedVideoStream();
+                const simVideoTrack = simStream.getVideoTracks()[0];
+                if (simVideoTrack) {
+                    audioOnlyStream.addTrack(simVideoTrack);
+                }
+                state.isDemoMode = true;
+                els.demoModeBadge.classList.remove('hidden');
+                els.btnRetryMedia.classList.remove('hidden');
+
+                const reasonMsg = (err?.name === 'NotReadableError' || basicErr?.name === 'NotReadableError')
+                    ? 'Camera is in use by another tab/app; using live mic + simulated video. Click Retry when free.'
+                    : 'Camera permission blocked/unavailable; using live mic + simulated video.';
+                showToast(reasonMsg, 'warning');
+                return audioOnlyStream;
+            } catch (audioErr) {
+                state.isDemoMode = true;
+                els.demoModeBadge.classList.remove('hidden');
+                els.btnRetryMedia.classList.remove('hidden');
+
+                const errName = err?.name || audioErr?.name || '';
+                let friendlyReason = 'Camera/mic unavailable; using simulated stream.';
+                if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+                    friendlyReason = 'Camera/mic permission blocked by browser. Allow access & click Retry.';
+                } else if (errName === 'NotReadableError') {
+                    friendlyReason = 'Camera/mic is busy in another tab or app. Close it & click Retry.';
+                } else if (errName === 'NotFoundError') {
+                    friendlyReason = 'No camera or microphone detected; using simulated stream.';
+                }
+                showToast(friendlyReason, 'warning');
+                return createSimulatedVideoStream();
+            }
+        }
+    }
+}
+
+async function retryLocalMediaInRoom() {
+    if (!state.roomId) return;
+    els.btnRetryMedia.disabled = true;
+    els.btnRetryMedia.textContent = 'Requesting...';
+
+    try {
+        const freshStream = await acquireLocalMedia();
+        const oldStream = state.localStream;
+        state.localStream = freshStream;
+        els.localVideo.srcObject = freshStream;
+
+        const newVideoTrack = freshStream.getVideoTracks()[0];
+        const newAudioTrack = freshStream.getAudioTracks()[0];
+
+        if (newVideoTrack && !state.isScreenSharing) {
+            newVideoTrack.enabled = !state.isCamOff;
+            state.peers.forEach((entry) => {
+                const pc = entry.mediaCall?.peerConnection;
+                if (pc) {
+                    const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+                    if (sender) sender.replaceTrack(newVideoTrack).catch(() => {});
+                }
+            });
+        }
+
+        if (newAudioTrack) {
+            newAudioTrack.enabled = !state.isMicMuted;
+            state.peers.forEach((entry) => {
+                const pc = entry.mediaCall?.peerConnection;
+                if (pc) {
+                    const sender = pc.getSenders().find(s => s.track && s.track.kind === 'audio');
+                    if (sender) sender.replaceTrack(newAudioTrack).catch(() => {});
+                }
+            });
+        }
+
+        setupAudioWaveformAnalyser(freshStream);
+        startWaveformLoop();
+
+        if (oldStream && oldStream !== freshStream) {
+            oldStream.getTracks().forEach(t => t.stop());
+        }
+
+        if (!state.isDemoMode) {
+            showToast('Real camera & microphone connected!', 'success');
+        }
+    } catch (e) {
+        showToast('Could not access camera/microphone yet.', 'warning');
+    } finally {
+        els.btnRetryMedia.disabled = false;
+        els.btnRetryMedia.innerHTML = `<i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span>Retry Camera &amp; Mic</span>`;
+        if (window.lucide) lucide.createIcons();
     }
 }
 
@@ -761,6 +863,11 @@ function updateMultiUserGrid() {
 }
 
 function createOrUpdateRemoteTile(peerId, displayName, isMicMuted = false) {
+    // Prevent creating duplicate tiles for the local user or an already-tracked peer
+    if (!peerId || peerId === state.myPeerId) {
+        return null;
+    }
+
     let entry = state.peers.get(peerId);
     if (entry) {
         if (displayName) {
@@ -770,6 +877,21 @@ function createOrUpdateRemoteTile(peerId, displayName, isMicMuted = false) {
         }
         updateRemotePeerMicUI(peerId, isMicMuted);
         return entry;
+    }
+
+    // Also deduplicate if a stale peer entry with the exact same display name already exists
+    const normalizedName = (displayName || '').trim().toLowerCase();
+    if (normalizedName && normalizedName !== 'participant' && normalizedName !== 'peer') {
+        for (const [existingId, existingEntry] of state.peers.entries()) {
+            if (existingId !== peerId && (existingEntry.displayName || '').trim().toLowerCase() === normalizedName) {
+                removeRemotePeer(existingId);
+            }
+        }
+    }
+
+    const existingTileByDom = document.getElementById(`remote-tile-${peerId}`);
+    if (existingTileByDom && existingTileByDom.parentNode) {
+        existingTileByDom.parentNode.removeChild(existingTileByDom);
     }
 
     const tile = document.createElement('div');
@@ -838,7 +960,9 @@ function createOrUpdateRemoteTile(peerId, displayName, isMicMuted = false) {
 }
 
 function attachStreamToRemotePeer(peerId, remoteStream) {
+    if (!peerId || peerId === state.myPeerId) return;
     const entry = createOrUpdateRemoteTile(peerId, 'Participant', false);
+    if (!entry) return;
     entry.stream = remoteStream;
     entry.videoEl.srcObject = remoteStream;
     entry.videoEl.play().catch(() => {});
@@ -988,7 +1112,18 @@ function setupHostPeerListeners() {
                     }
 
                     const guestId = conn.peer;
-                    const guestName = payload.displayName || 'Participant';
+                    const guestName = (payload.displayName || 'Participant').trim();
+
+                    // If this peer or display name was already connected, clean up the old entry first
+                    if (state.peers.has(guestId)) {
+                        removeRemotePeer(guestId);
+                    }
+                    const normalizedGuestName = guestName.toLowerCase();
+                    Array.from(state.peers.entries()).forEach(([existingId, existingPeer]) => {
+                        if ((existingPeer.displayName || '').trim().toLowerCase() === normalizedGuestName) {
+                            removeRemotePeer(existingId);
+                        }
+                    });
 
                     // Gather existing roster before adding new guest
                     const roster = Array.from(state.peers.values()).map(p => ({
@@ -2107,6 +2242,7 @@ els.clearSavedRoomsBtn.addEventListener('click', () => {
 });
 
 // In-Room Controls
+els.btnRetryMedia.addEventListener('click', retryLocalMediaInRoom);
 els.btnToggleMic.addEventListener('click', toggleMicrophone);
 els.btnToggleCam.addEventListener('click', toggleCamera);
 els.btnToggleScreen.addEventListener('click', toggleScreenShare);
