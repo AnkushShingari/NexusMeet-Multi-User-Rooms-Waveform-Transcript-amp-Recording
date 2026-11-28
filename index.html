@@ -274,10 +274,13 @@
 
                         <!-- Camera Off Overlay -->
                         <div id="local-cam-off-overlay" class="hidden absolute inset-0 bg-slate-900 flex flex-col items-center justify-center gap-2">
-                            <div id="local-avatar-initials" class="w-20 h-20 rounded-full bg-indigo-600/20 border border-indigo-500/40 text-indigo-300 text-2xl font-bold flex items-center justify-center">
+                            <div id="local-avatar-initials" class="w-20 h-20 rounded-full bg-indigo-600/25 border border-indigo-500/50 text-indigo-200 text-2xl font-bold flex items-center justify-center">
                                 ME
                             </div>
-                            <span class="text-xs text-slate-400">Camera is off</span>
+                            <span class="text-xs text-slate-400 flex items-center gap-1.5">
+                                <i data-lucide="video-off" class="w-3.5 h-3.5 text-slate-400"></i>
+                                <span>Camera is off</span>
+                            </span>
                         </div>
 
                         <!-- Demo Mode Tag -->
