@@ -1,5 +1,9 @@
-if (window.lucide) {
-    lucide.createIcons();
+try {
+    if (window.lucide) {
+        lucide.createIcons();
+    }
+} catch (e) {
+    console.warn('Lucide icon initialization skipped:', e);
 }
 
 // ==========================================
@@ -172,36 +176,54 @@ const els = {
 // ==========================================
 // 2. UTILITY, INVITE LINKS & LOCAL STORAGE
 // ==========================================
+/**
+ * Displays a transient toast notification in the top-right corner.
+ * @param {string} message - Notification text.
+ * @param {'info'|'success'|'warning'|'error'} type - Visual severity style.
+ */
 function showToast(message, type = 'info') {
-    const palette = {
-        info: 'bg-slate-800/95 border-slate-700 text-slate-100',
-        success: 'bg-emerald-950/95 border-emerald-700/80 text-emerald-200',
-        warning: 'bg-amber-950/95 border-amber-700/80 text-amber-200',
-        error: 'bg-rose-950/95 border-rose-700/80 text-rose-200'
-    };
+    try {
+        const palette = {
+            info: 'bg-slate-800/95 border-slate-700 text-slate-100',
+            success: 'bg-emerald-950/95 border-emerald-700/80 text-emerald-200',
+            warning: 'bg-amber-950/95 border-amber-700/80 text-amber-200',
+            error: 'bg-rose-950/95 border-rose-700/80 text-rose-200'
+        };
 
-    const toast = document.createElement('div');
-    toast.className = `px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl backdrop-blur-md transition-all duration-300 ${palette[type] || palette.info}`;
-    toast.textContent = message;
+        const toast = document.createElement('div');
+        toast.className = `px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl backdrop-blur-md transition-all duration-300 ${palette[type] || palette.info}`;
+        toast.textContent = message;
 
-    els.toastContainer.appendChild(toast);
-    setTimeout(() => {
-        toast.style.opacity = '0';
-        toast.style.transform = 'translateY(-6px)';
-        setTimeout(() => toast.remove(), 300);
-    }, 3200);
+        els.toastContainer.appendChild(toast);
+        setTimeout(() => {
+            toast.style.opacity = '0';
+            toast.style.transform = 'translateY(-6px)';
+            setTimeout(() => toast.remove(), 300);
+        }, 3200);
+    } catch (e) {
+        console.warn('Toast error:', e);
+    }
 }
 
+/**
+ * Reveals the lobby error banner with a message.
+ */
 function showLobbyError(msg) {
     els.lobbyErrorText.textContent = msg;
     els.lobbyError.classList.remove('hidden');
 }
 
+/**
+ * Hides and clears the lobby error banner.
+ */
 function hideLobbyError() {
     els.lobbyError.classList.add('hidden');
     els.lobbyErrorText.textContent = '';
 }
 
+/**
+ * Normalizes a raw Room ID into a clean URL/peer-safe slug.
+ */
 function sanitizeRoomId(id) {
     return (id || '')
         .toLowerCase()
@@ -212,12 +234,18 @@ function sanitizeRoomId(id) {
         .slice(0, 48);
 }
 
+/**
+ * Extracts up to two uppercase initials from a display name.
+ */
 function getInitials(name) {
     const parts = (name || 'U').trim().split(/\s+/);
     if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+/**
+ * Hashes a room password using SHA-256 via Web Crypto API.
+ */
 async function hashPassword(password) {
     const encoder = new TextEncoder();
     const data = encoder.encode(password);
@@ -226,6 +254,9 @@ async function hashPassword(password) {
     return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * Copies text to clipboard with fallback to execCommand for sandboxed iFrames.
+ */
 async function copyTextToClipboard(text, successMsg = 'Copied to clipboard!') {
     if (!text) return;
     try {
@@ -249,6 +280,9 @@ async function copyTextToClipboard(text, successMsg = 'Copied to clipboard!') {
     }
 }
 
+/**
+ * Returns a clean base URL without query strings or hash fragments.
+ */
 function getCleanBaseUrl(overrideUrl = '') {
     const candidate = (overrideUrl || '').trim();
     if (candidate) {
@@ -257,11 +291,16 @@ function getCleanBaseUrl(overrideUrl = '') {
             if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
                 return `${parsed.origin}${parsed.pathname}`;
             }
-        } catch (e) {}
+        } catch (e) {
+            // Ignore invalid override URLs and fall back to current location
+        }
     }
     return window.location.href.split('#')[0].split('?')[0];
 }
 
+/**
+ * Builds 1-click direct links, standard room links, and formatted invite text.
+ */
 function buildInviteLinks(roomName, roomId, password, scheduledTime = '', duration = 30, overrideBaseUrl = '') {
     const baseUrl = getCleanBaseUrl(overrideBaseUrl);
     const cleanName = (roomName || '').trim();
@@ -295,6 +334,9 @@ function buildInviteLinks(roomName, roomId, password, scheduledTime = '', durati
     return { directLink, roomLink, fullInviteMessage };
 }
 
+/**
+ * Refreshes the quick-share invite input inside the lobby form.
+ */
 function updateLobbyQuickShare() {
     const nameVal = els.roomNameInput.value.trim();
     const idVal = sanitizeRoomId(els.roomIdInput.value);
@@ -312,41 +354,51 @@ function updateLobbyQuickShare() {
     els.lobbyQuickShare.classList.remove('hidden');
 }
 
+/**
+ * Parses invite parameters from URL hash or search query on load.
+ */
 function parseInviteFromUrl() {
-    const hashParams = new URLSearchParams(window.location.hash.length > 1 ? window.location.hash.slice(1) : '');
-    const searchParams = new URLSearchParams(window.location.search);
+    try {
+        const hashParams = new URLSearchParams(window.location.hash.length > 1 ? window.location.hash.slice(1) : '');
+        const searchParams = new URLSearchParams(window.location.search);
 
-    const invitedId = hashParams.get('id') || searchParams.get('id') || hashParams.get('room') || searchParams.get('room') || '';
-    const invitedName = hashParams.get('name') || searchParams.get('name') || '';
-    const invitedPwd = hashParams.get('pwd') || searchParams.get('pwd') || '';
-    const invitedSched = hashParams.get('sched') || searchParams.get('sched') || '';
-    const invitedDur = hashParams.get('dur') || searchParams.get('dur') || '30';
+        const invitedId = hashParams.get('id') || searchParams.get('id') || hashParams.get('room') || searchParams.get('room') || '';
+        const invitedName = hashParams.get('name') || searchParams.get('name') || '';
+        const invitedPwd = hashParams.get('pwd') || searchParams.get('pwd') || '';
+        const invitedSched = hashParams.get('sched') || searchParams.get('sched') || '';
+        const invitedDur = hashParams.get('dur') || searchParams.get('dur') || '30';
 
-    if (invitedId) {
-        els.roomIdInput.value = invitedId;
-        if (invitedName) els.roomNameInput.value = invitedName;
-        if (invitedPwd) els.roomPasswordInput.value = invitedPwd;
+        if (invitedId) {
+            els.roomIdInput.value = invitedId;
+            if (invitedName) els.roomNameInput.value = invitedName;
+            if (invitedPwd) els.roomPasswordInput.value = invitedPwd;
 
-        if (invitedSched) {
-            els.enableScheduleToggle.checked = true;
-            els.scheduleFields.classList.remove('hidden');
-            els.scheduleFields.classList.add('grid');
-            els.scheduleDatetime.value = invitedSched;
-            els.scheduleDuration.value = invitedDur;
+            if (invitedSched) {
+                els.enableScheduleToggle.checked = true;
+                els.scheduleFields.classList.remove('hidden');
+                els.scheduleFields.classList.add('grid');
+                els.scheduleDatetime.value = invitedSched;
+                els.scheduleDuration.value = invitedDur;
+            }
+
+            const label = invitedName ? `"${invitedName}" (ID: ${invitedId})` : `ID "${invitedId}"`;
+            els.inviteBannerDetails.textContent = invitedPwd
+                ? `Room ${label} and password pre-filled. Enter your display name to join!`
+                : `Room ${label} pre-filled. Enter your display name and room password to join.`;
+            els.inviteBanner.classList.remove('hidden');
+            els.joinBtnText.textContent = 'Join Room Now';
+            setTimeout(() => els.displayNameInput.focus(), 100);
         }
 
-        const label = invitedName ? `"${invitedName}" (ID: ${invitedId})` : `ID "${invitedId}"`;
-        els.inviteBannerDetails.textContent = invitedPwd
-            ? `Room ${label} and password pre-filled. Enter your display name to join!`
-            : `Room ${label} pre-filled. Enter your display name and room password to join.`;
-        els.inviteBanner.classList.remove('hidden');
-        els.joinBtnText.textContent = 'Join Room Now';
-        setTimeout(() => els.displayNameInput.focus(), 100);
+        updateLobbyQuickShare();
+    } catch (e) {
+        console.warn('Error parsing invite URL:', e);
     }
-
-    updateLobbyQuickShare();
 }
 
+/**
+ * Generates a sample Room Name, Room ID, and password.
+ */
 function generateRandomCredentials() {
     const titles = ['Product Design Sync', 'Engineering Standup', 'Sprint Planning', 'Client Demo Session', 'Architecture Review'];
     const adjectives = ['swift', 'orbit', 'nova', 'clear', 'pulse', 'summit'];
@@ -368,6 +420,9 @@ function generateRandomCredentials() {
     showToast('Generated Room Name, Room ID & password.', 'info');
 }
 
+/**
+ * Opens the share modal and populates direct link, room link, and QR code.
+ */
 function openShareModal() {
     const activeName = state.roomName || els.roomNameInput.value.trim();
     const activeId = state.roomId || sanitizeRoomId(els.roomIdInput.value);
@@ -387,6 +442,9 @@ function openShareModal() {
     els.shareModal.classList.remove('hidden');
 }
 
+/**
+ * Closes the share modal.
+ */
 function closeShareModal() {
     els.shareModal.classList.add('hidden');
 }
@@ -406,7 +464,9 @@ function saveRoomLocally(roomObj) {
         list.unshift({ ...roomObj, updatedAt: Date.now() });
         localStorage.setItem('nexusmeet_saved_rooms', JSON.stringify(list.slice(0, 8)));
         renderSavedRoomsList();
-    } catch (e) {}
+    } catch (e) {
+        console.warn('Could not save room to localStorage:', e);
+    }
 }
 
 function renderSavedRoomsList() {
@@ -528,6 +588,9 @@ function initSignaling() {
 // ==========================================
 // 4. MEDIA STREAM & REAL-TIME MIC WAVEFORM
 // ==========================================
+/**
+ * Creates an animated canvas video stream with a silent audio track as a fallback.
+ */
 function createSimulatedVideoStream() {
     const canvas = els.demoCanvas;
     const ctx = canvas.getContext('2d');
@@ -579,11 +642,16 @@ function createSimulatedVideoStream() {
             const silentTrack = dest.stream.getAudioTracks()[0];
             if (silentTrack) stream.addTrack(silentTrack);
         }
-    } catch (e) {}
+    } catch (e) {
+        // Silent audio track optional
+    }
 
     return stream;
 }
 
+/**
+ * Requests camera and microphone access with graceful fallback to audio-only or simulated streams.
+ */
 async function acquireLocalMedia() {
     state.isDemoMode = false;
     els.demoModeBadge.classList.add('hidden');
@@ -653,6 +721,9 @@ async function acquireLocalMedia() {
     }
 }
 
+/**
+ * Retries acquiring real camera/microphone hardware and hot-swaps tracks on active peer connections.
+ */
 async function retryLocalMediaInRoom() {
     if (!state.roomId) return;
     els.btnRetryMedia.disabled = true;
@@ -708,6 +779,9 @@ async function retryLocalMediaInRoom() {
     }
 }
 
+/**
+ * Initializes a Web Audio API AnalyserNode for local microphone volume metering.
+ */
 function setupAudioWaveformAnalyser(stream) {
     stopWaveformLoop();
     if (!stream || stream.getAudioTracks().length === 0) return;
@@ -730,6 +804,9 @@ function setupAudioWaveformAnalyser(stream) {
     }
 }
 
+/**
+ * Attaches an AnalyserNode to a remote audio stream to detect active speaking.
+ */
 function attachRemoteSpeakerAnalyser(entry, stream) {
     if (!entry || !stream || stream.getAudioTracks().length === 0) return;
     try {
@@ -753,6 +830,9 @@ function attachRemoteSpeakerAnalyser(entry, stream) {
     }
 }
 
+/**
+ * Starts the animation loop updating waveform meters and speaking rings.
+ */
 function startWaveformLoop() {
     if (state.waveformAnimId) cancelAnimationFrame(state.waveformAnimId);
 
@@ -830,6 +910,9 @@ function startWaveformLoop() {
     renderFrame();
 }
 
+/**
+ * Stops waveform animation and closes audio analyser contexts.
+ */
 function stopWaveformLoop() {
     if (state.waveformAnimId) {
         cancelAnimationFrame(state.waveformAnimId);
@@ -850,6 +933,9 @@ function stopWaveformLoop() {
 // ==========================================
 // 5. ROOM UI, SCHEDULE BANNER & MULTI-USER GRID
 // ==========================================
+/**
+ * Updates the meeting schedule banner and countdown timer inside the room.
+ */
 function updateScheduleBannerUI() {
     if (state.scheduleIntervalId) {
         clearInterval(state.scheduleIntervalId);
@@ -902,6 +988,9 @@ function updateScheduleBannerUI() {
     state.scheduleIntervalId = setInterval(updateCountdown, 1000);
 }
 
+/**
+ * Transitions from the lobby view to the active room workspace.
+ */
 function enterRoomUI() {
     els.activeRoomTitle.textContent = state.roomName || state.roomId;
     els.activeRoomIdText.textContent = state.roomId;
@@ -922,6 +1011,9 @@ function enterRoomUI() {
     els.roomView.classList.remove('hidden');
 }
 
+/**
+ * Adjusts the video grid column layout and participant count badge.
+ */
 function updateMultiUserGrid() {
     const totalParticipants = 1 + state.peers.size;
     els.participantCountText.textContent = String(totalParticipants);
@@ -936,6 +1028,9 @@ function updateMultiUserGrid() {
     }
 }
 
+/**
+ * Updates a remote peer tile's camera-off overlay state.
+ */
 function updateRemotePeerCamUI(peerId, isCamOff) {
     const entry = state.peers.get(peerId);
     if (!entry) return;
@@ -952,6 +1047,9 @@ function updateRemotePeerCamUI(peerId, isCamOff) {
     }
 }
 
+/**
+ * Creates or updates a remote participant's video tile in the room grid.
+ */
 function createOrUpdateRemoteTile(peerId, displayName, isMicMuted = false, isCamOff = false) {
     if (!peerId || peerId === state.myPeerId) {
         return null;
@@ -1064,6 +1162,9 @@ function createOrUpdateRemoteTile(peerId, displayName, isMicMuted = false, isCam
     return entry;
 }
 
+/**
+ * Attaches an incoming WebRTC MediaStream to a remote participant's video element.
+ */
 function attachStreamToRemotePeer(peerId, remoteStream) {
     if (!peerId || peerId === state.myPeerId) return;
     const entry = createOrUpdateRemoteTile(peerId, 'Participant', false, false);
@@ -1080,6 +1181,9 @@ function attachStreamToRemotePeer(peerId, remoteStream) {
     els.connectionStateLabel.textContent = `Connected • ${1 + state.peers.size} participants in room`;
 }
 
+/**
+ * Updates a remote peer's microphone icon and active speaker status.
+ */
 function updateRemotePeerMicUI(peerId, isMuted) {
     const entry = state.peers.get(peerId);
     if (!entry || !entry.micBadge) return;
@@ -1098,6 +1202,9 @@ function updateRemotePeerMicUI(peerId, isMuted) {
     if (window.lucide) lucide.createIcons();
 }
 
+/**
+ * Cleans up connections and removes a remote participant's tile.
+ */
 function removeRemotePeer(peerId) {
     const entry = state.peers.get(peerId);
     if (!entry) return;
@@ -1125,6 +1232,7 @@ function removeRemotePeer(peerId) {
 function bindPeerMediaCall(call, fallbackName = 'Participant') {
     const remotePeerId = call.peer;
     const entry = createOrUpdateRemoteTile(remotePeerId, fallbackName, false, false);
+    if (!entry) return;
     entry.mediaCall = call;
 
     call.on('stream', (remoteStream) => {
@@ -1160,6 +1268,9 @@ function bindPeerDataConnection(conn) {
     });
 }
 
+/**
+ * Connects to PeerJS signaling either as room host or rejoining participant.
+ */
 function connectToPeerJSNetwork() {
     return new Promise((resolve, reject) => {
         if (typeof Peer === 'undefined') {
@@ -1180,8 +1291,7 @@ function connectToPeerJSNetwork() {
         );
 
         if (hasExistingActiveMeeting) {
-            joinAsParticipantPeerJS(hostPeerId).then(resolve).catch((joinErr) => {
-                // If the previous host cleanly exited, allow starting a fresh host session
+            joinAsParticipantPeerJS(hostPeerId).then(resolve).catch(() => {
                 clearActiveRoomRecordIfMatch(state.roomId, hostPeerId);
                 startHostPeer(hostPeerId).then(resolve).catch(reject);
             });
@@ -1192,7 +1302,13 @@ function connectToPeerJSNetwork() {
 
         function startHostPeer(targetHostPeerId) {
             return new Promise((resHost, rejHost) => {
-                const hostCandidate = new Peer(targetHostPeerId, peerConfig);
+                let hostCandidate;
+                try {
+                    hostCandidate = new Peer(targetHostPeerId, peerConfig);
+                } catch (initErr) {
+                    rejHost(new Error('PEERJS_NETWORK_BLOCKED'));
+                    return;
+                }
 
                 hostCandidate.on('open', (id) => {
                     if (settled) return;
@@ -1276,7 +1392,9 @@ function setupHostPeerListeners() {
                     }));
 
                     const entry = createOrUpdateRemoteTile(guestId, guestName, !!payload.isMicMuted, !!payload.isCamOff);
-                    entry.dataConn = conn;
+                    if (entry) {
+                        entry.dataConn = conn;
+                    }
                     bindPeerDataConnection(conn);
 
                     state.peers.forEach((existingPeer, existingId) => {
@@ -1332,7 +1450,14 @@ function setupHostPeerListeners() {
 
 function joinAsParticipantPeerJS(hostPeerId) {
     return new Promise((resolve, reject) => {
-        const guestPeer = new Peer(peerConfig);
+        let guestPeer;
+        try {
+            guestPeer = new Peer(peerConfig);
+        } catch (err) {
+            reject(new Error('PEERJS_NETWORK_BLOCKED'));
+            return;
+        }
+
         let authTimeout = null;
         let resolved = false;
 
@@ -1394,7 +1519,9 @@ function joinAsParticipantPeerJS(hostPeerId) {
                             !!payload.hostMicMuted,
                             !!payload.hostCamOff
                         );
-                        hostEntry.dataConn = hostConn;
+                        if (hostEntry) {
+                            hostEntry.dataConn = hostConn;
+                        }
 
                         enterRoomUI();
                         els.connectionStateLabel.textContent = 'Reconnected to existing room • Syncing media...';
@@ -1440,7 +1567,9 @@ function joinAsParticipantPeerJS(hostPeerId) {
         guestPeer.on('connection', (peerConn) => {
             peerConn.on('open', () => {
                 const entry = createOrUpdateRemoteTile(peerConn.peer, 'Participant', false, false);
-                entry.dataConn = peerConn;
+                if (entry) {
+                    entry.dataConn = peerConn;
+                }
                 bindPeerDataConnection(peerConn);
                 peerConn.send({
                     type: 'PEER_INTRO',
@@ -1474,7 +1603,7 @@ function joinAsParticipantPeerJS(hostPeerId) {
 
 function connectDirectToMeshPeer(targetPeerId, targetName, isMicMuted, isCamOff, initiateMediaCall) {
     const entry = createOrUpdateRemoteTile(targetPeerId, targetName, isMicMuted, isCamOff);
-    if (!state.peer) return;
+    if (!state.peer || !entry) return;
 
     const conn = state.peer.connect(targetPeerId, { reliable: true });
     entry.dataConn = conn;
@@ -1496,6 +1625,9 @@ function connectDirectToMeshPeer(targetPeerId, targetName, isMicMuted, isCamOff,
     }
 }
 
+/**
+ * Fallback local multi-tab mesh using BroadcastChannel when external P2P is unavailable.
+ */
 function connectViaLocalBroadcastChannel() {
     return new Promise((resolve) => {
         state.transportMode = 'local-channel';
@@ -1516,7 +1648,7 @@ function connectViaLocalBroadcastChannel() {
                 if (msg.type === 'MESH_HELLO') {
                     if (msg.passwordHash && msg.passwordHash !== state.passwordHash) return;
                     const peerInfo = createOrUpdateRemoteTile(msg.fromPeerId, msg.displayName || 'Participant', !!msg.isMicMuted, !!msg.isCamOff);
-                    if (peerInfo.videoEl && !peerInfo.videoEl.srcObject) {
+                    if (peerInfo && peerInfo.videoEl && !peerInfo.videoEl.srcObject) {
                         peerInfo.videoEl.srcObject = createSimulatedVideoStream();
                         if (peerInfo.placeholderEl) peerInfo.placeholderEl.classList.add('hidden');
                     }
@@ -1548,7 +1680,7 @@ function connectViaLocalBroadcastChannel() {
                         state.scheduledDuration = msg.scheduledDuration || 30;
                     }
                     const peerInfo = createOrUpdateRemoteTile(msg.fromPeerId, msg.displayName || 'Participant', !!msg.isMicMuted, !!msg.isCamOff);
-                    if (peerInfo.videoEl && !peerInfo.videoEl.srcObject) {
+                    if (peerInfo && peerInfo.videoEl && !peerInfo.videoEl.srcObject) {
                         peerInfo.videoEl.srcObject = createSimulatedVideoStream();
                         if (peerInfo.placeholderEl) peerInfo.placeholderEl.classList.add('hidden');
                     }
@@ -1583,6 +1715,9 @@ function connectViaLocalBroadcastChannel() {
     });
 }
 
+/**
+ * Broadcasts a JSON message payload to all connected peers.
+ */
 function broadcastToAllPeers(messageObj) {
     if (state.transportMode === 'peerjs') {
         state.peers.forEach((entry) => {
@@ -1603,6 +1738,9 @@ function broadcastToAllPeers(messageObj) {
     }
 }
 
+/**
+ * Routes incoming peer data messages (chat, captions, mic/cam status, leave).
+ */
 function handlePeerDataMessage(senderPeerId, payload) {
     if (payload.type === 'PEER_INTRO') {
         createOrUpdateRemoteTile(senderPeerId, payload.displayName || 'Participant', !!payload.isMicMuted, !!payload.isCamOff);
@@ -1641,6 +1779,9 @@ function setJoinLoading(isLoading) {
     els.joinBtnText.textContent = isLoading ? 'Connecting P2P...' : (els.inviteBanner.classList.contains('hidden') ? 'Join / Create Room' : 'Join Room Now');
 }
 
+/**
+ * Validates lobby inputs, initializes media, and joins or creates the room.
+ */
 async function handleJoinRoom(e) {
     if (e && typeof e.preventDefault === 'function') {
         e.preventDefault();
@@ -2226,6 +2367,9 @@ function stopLocalMediaStreams() {
     }
 }
 
+/**
+ * Tears down peer connections, media streams, timers, and returns to the lobby.
+ */
 function leaveRoom(notifyPeers = true) {
     state.isLeaving = true;
 
@@ -2398,7 +2542,9 @@ els.copyFullInviteBtn.addEventListener('click', () => {
 });
 
 els.clearSavedRoomsBtn.addEventListener('click', () => {
-    localStorage.removeItem('nexusmeet_saved_rooms');
+    try {
+        localStorage.removeItem('nexusmeet_saved_rooms');
+    } catch (e) {}
     renderSavedRoomsList();
     showToast('Saved rooms cleared.', 'info');
 });
