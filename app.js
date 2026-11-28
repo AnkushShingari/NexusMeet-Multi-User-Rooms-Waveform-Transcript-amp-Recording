@@ -32,10 +32,11 @@ const state = {
     isDemoMode: false,
     demoAnimId: null,
 
-    // Audio Waveform Analyser
+    // Audio Waveform Analyser & Active Speaker Tracking
     localAudioCtx: null,
     localAnalyser: null,
     waveformAnimId: null,
+    remoteAudioMonitorCtx: null,
 
     // UI Panels & Timers
     isChatOpen: false,
@@ -467,6 +468,36 @@ function renderSavedRoomsList() {
     });
 }
 
+// Active Room Registry in LocalStorage so rejoining the same Room ID & Password
+// reliably reconnects to the existing meeting instead of spawning a duplicate host room.
+const ACTIVE_ROOMS_STORAGE_KEY = 'nexusmeet_active_rooms_v1';
+
+function getActiveRoomsRegistry() {
+    try {
+        return JSON.parse(localStorage.getItem(ACTIVE_ROOMS_STORAGE_KEY) || '{}');
+    } catch (e) {
+        return {};
+    }
+}
+
+function setActiveRoomRecord(roomId, record) {
+    try {
+        const reg = getActiveRoomsRegistry();
+        reg[roomId] = { ...record, lastSeenAt: Date.now() };
+        localStorage.setItem(ACTIVE_ROOMS_STORAGE_KEY, JSON.stringify(reg));
+    } catch (e) {}
+}
+
+function clearActiveRoomRecordIfMatch(roomId, hostPeerId) {
+    try {
+        const reg = getActiveRoomsRegistry();
+        if (reg[roomId] && (!hostPeerId || reg[roomId].hostPeerId === hostPeerId)) {
+            delete reg[roomId];
+            localStorage.setItem(ACTIVE_ROOMS_STORAGE_KEY, JSON.stringify(reg));
+        }
+    } catch (e) {}
+}
+
 // ==========================================
 // 3. SERVERLESS P2P SIGNALING INITIALIZATION
 // ==========================================
@@ -699,6 +730,29 @@ function setupAudioWaveformAnalyser(stream) {
     }
 }
 
+function attachRemoteSpeakerAnalyser(entry, stream) {
+    if (!entry || !stream || stream.getAudioTracks().length === 0) return;
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!state.remoteAudioMonitorCtx) {
+            state.remoteAudioMonitorCtx = new AudioCtx();
+        }
+        if (state.remoteAudioMonitorCtx.state === 'suspended') {
+            state.remoteAudioMonitorCtx.resume().catch(() => {});
+        }
+        const source = state.remoteAudioMonitorCtx.createMediaStreamSource(stream);
+        const analyser = state.remoteAudioMonitorCtx.createAnalyser();
+        analyser.fftSize = 64;
+        analyser.smoothingTimeConstant = 0.72;
+        source.connect(analyser);
+        entry.analyser = analyser;
+        entry.audioData = new Uint8Array(analyser.frequencyBinCount);
+    } catch (e) {
+        entry.analyser = null;
+    }
+}
+
 function startWaveformLoop() {
     if (state.waveformAnimId) cancelAnimationFrame(state.waveformAnimId);
 
@@ -725,6 +779,25 @@ function startWaveformLoop() {
 
         const isSpeaking = !state.isMicMuted && level > 0.14;
         els.localTile.classList.toggle('speaking-ring', isSpeaking);
+
+        // Monitor active speaker status across remote peers
+        state.peers.forEach((peerEntry) => {
+            let remoteSpeaking = false;
+            if (!peerEntry.isMicMuted && peerEntry.analyser && peerEntry.audioData) {
+                peerEntry.analyser.getByteFrequencyData(peerEntry.audioData);
+                let sum = 0;
+                const bins = Math.min(12, peerEntry.audioData.length);
+                for (let i = 0; i < bins; i++) sum += peerEntry.audioData[i];
+                const rLevel = Math.min(1, (sum / bins) / 135);
+                remoteSpeaking = rLevel > 0.13;
+            }
+            if (peerEntry.tile) {
+                peerEntry.tile.classList.toggle('speaking-ring', remoteSpeaking);
+            }
+            if (peerEntry.speakingBadge) {
+                peerEntry.speakingBadge.classList.toggle('hidden', !remoteSpeaking);
+            }
+        });
 
         tileBars.forEach((bar, idx) => {
             if (state.isMicMuted) {
@@ -766,6 +839,10 @@ function stopWaveformLoop() {
         try { state.localAudioCtx.close(); } catch (e) {}
         state.localAudioCtx = null;
         state.localAnalyser = null;
+    }
+    if (state.remoteAudioMonitorCtx) {
+        try { state.remoteAudioMonitorCtx.close(); } catch (e) {}
+        state.remoteAudioMonitorCtx = null;
     }
     els.localTile.classList.remove('speaking-ring');
 }
@@ -859,19 +936,36 @@ function updateMultiUserGrid() {
     }
 }
 
-function createOrUpdateRemoteTile(peerId, displayName, isMicMuted = false) {
+function updateRemotePeerCamUI(peerId, isCamOff) {
+    const entry = state.peers.get(peerId);
+    if (!entry) return;
+    entry.isCamOff = !!isCamOff;
+
+    if (entry.isCamOff) {
+        entry.videoEl.classList.add('opacity-0');
+        entry.placeholderEl.classList.remove('hidden');
+        entry.statusEl.innerHTML = `<span class="inline-flex items-center gap-1.5 text-slate-400"><i data-lucide="video-off" class="w-3.5 h-3.5 text-slate-400"></i><span>Camera is off</span></span>`;
+        if (window.lucide) lucide.createIcons();
+    } else if (entry.stream) {
+        entry.videoEl.classList.remove('opacity-0');
+        entry.placeholderEl.classList.add('hidden');
+    }
+}
+
+function createOrUpdateRemoteTile(peerId, displayName, isMicMuted = false, isCamOff = false) {
     if (!peerId || peerId === state.myPeerId) {
         return null;
     }
 
     let entry = state.peers.get(peerId);
     if (entry) {
-        if (displayName) {
+        if (displayName && displayName !== 'Participant') {
             entry.displayName = displayName;
             entry.nameBadge.textContent = displayName;
             entry.initialsEl.textContent = getInitials(displayName);
         }
         updateRemotePeerMicUI(peerId, isMicMuted);
+        updateRemotePeerCamUI(peerId, isCamOff);
         return entry;
     }
 
@@ -891,22 +985,22 @@ function createOrUpdateRemoteTile(peerId, displayName, isMicMuted = false) {
 
     const tile = document.createElement('div');
     tile.id = `remote-tile-${peerId}`;
-    tile.className = 'relative rounded-2xl overflow-hidden bg-slate-900 border border-slate-800/90 shadow-xl flex items-center justify-center min-h-[220px]';
+    tile.className = 'relative rounded-2xl overflow-hidden bg-slate-900 border border-slate-800/90 shadow-xl flex items-center justify-center min-h-[220px] transition-shadow duration-150';
 
     const videoEl = document.createElement('video');
     videoEl.autoplay = true;
     videoEl.playsinline = true;
-    videoEl.className = 'w-full h-full object-cover';
+    videoEl.className = 'w-full h-full object-cover transition-opacity duration-200';
 
     const placeholderEl = document.createElement('div');
-    placeholderEl.className = 'absolute inset-0 bg-slate-900/95 flex flex-col items-center justify-center p-4 text-center gap-2';
+    placeholderEl.className = 'absolute inset-0 bg-slate-900 flex flex-col items-center justify-center p-4 text-center gap-2';
 
     const initialsEl = document.createElement('div');
-    initialsEl.className = 'w-16 h-16 rounded-full bg-slate-800 border border-slate-700 text-slate-200 text-xl font-bold flex items-center justify-center';
+    initialsEl.className = 'w-20 h-20 rounded-full bg-indigo-600/20 border border-indigo-500/40 text-indigo-300 text-2xl font-bold flex items-center justify-center';
     initialsEl.textContent = getInitials(displayName || 'Peer');
 
     const statusEl = document.createElement('p');
-    statusEl.className = 'text-xs font-medium text-slate-300';
+    statusEl.className = 'text-xs text-slate-400';
     statusEl.textContent = `Connecting ${displayName || 'participant'}...`;
 
     placeholderEl.appendChild(initialsEl);
@@ -919,12 +1013,22 @@ function createOrUpdateRemoteTile(peerId, displayName, isMicMuted = false) {
     nameBadge.className = 'px-3 py-1.5 rounded-xl bg-slate-950/75 backdrop-blur-md text-xs font-medium text-white border border-white/10 truncate';
     nameBadge.textContent = displayName || 'Participant';
 
+    const rightControls = document.createElement('div');
+    rightControls.className = 'flex items-center gap-2';
+
+    const speakingBadge = document.createElement('span');
+    speakingBadge.className = 'hidden px-2.5 py-1 rounded-xl bg-emerald-500/20 backdrop-blur-md border border-emerald-400/40 text-[11px] font-semibold text-emerald-300 items-center gap-1';
+    speakingBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span><span>Speaking</span>`;
+
     const micBadge = document.createElement('span');
     micBadge.className = 'w-8 h-8 rounded-xl bg-slate-950/75 backdrop-blur-md border border-white/10 flex items-center justify-center text-emerald-400';
     micBadge.innerHTML = `<i data-lucide="mic" class="w-4 h-4"></i>`;
 
+    rightControls.appendChild(speakingBadge);
+    rightControls.appendChild(micBadge);
+
     footerBar.appendChild(nameBadge);
-    footerBar.appendChild(micBadge);
+    footerBar.appendChild(rightControls);
 
     tile.appendChild(videoEl);
     tile.appendChild(placeholderEl);
@@ -942,26 +1046,35 @@ function createOrUpdateRemoteTile(peerId, displayName, isMicMuted = false) {
         statusEl,
         initialsEl,
         nameBadge,
+        speakingBadge,
         micBadge,
         stream: null,
         dataConn: null,
-        mediaCall: null
+        mediaCall: null,
+        analyser: null,
+        audioData: null,
+        isMicMuted: !!isMicMuted,
+        isCamOff: !!isCamOff
     };
 
     state.peers.set(peerId, entry);
     updateRemotePeerMicUI(peerId, isMicMuted);
+    updateRemotePeerCamUI(peerId, isCamOff);
     updateMultiUserGrid();
     return entry;
 }
 
 function attachStreamToRemotePeer(peerId, remoteStream) {
     if (!peerId || peerId === state.myPeerId) return;
-    const entry = createOrUpdateRemoteTile(peerId, 'Participant', false);
+    const entry = createOrUpdateRemoteTile(peerId, 'Participant', false, false);
     if (!entry) return;
     entry.stream = remoteStream;
     entry.videoEl.srcObject = remoteStream;
     entry.videoEl.play().catch(() => {});
-    if (entry.placeholderEl) {
+    attachRemoteSpeakerAnalyser(entry, remoteStream);
+
+    if (!entry.isCamOff && entry.placeholderEl) {
+        entry.videoEl.classList.remove('opacity-0');
         entry.placeholderEl.classList.add('hidden');
     }
     els.connectionStateLabel.textContent = `Connected • ${1 + state.peers.size} participants in room`;
@@ -970,10 +1083,13 @@ function attachStreamToRemotePeer(peerId, remoteStream) {
 function updateRemotePeerMicUI(peerId, isMuted) {
     const entry = state.peers.get(peerId);
     if (!entry || !entry.micBadge) return;
-    if (isMuted) {
+    entry.isMicMuted = !!isMuted;
+    if (entry.isMicMuted) {
         entry.micBadge.classList.remove('text-emerald-400');
         entry.micBadge.classList.add('text-rose-400');
         entry.micBadge.innerHTML = `<i data-lucide="mic-off" class="w-4 h-4"></i>`;
+        if (entry.tile) entry.tile.classList.remove('speaking-ring');
+        if (entry.speakingBadge) entry.speakingBadge.classList.add('hidden');
     } else {
         entry.micBadge.classList.remove('text-rose-400');
         entry.micBadge.classList.add('text-emerald-400');
@@ -1008,7 +1124,7 @@ function removeRemotePeer(peerId) {
 // ==========================================
 function bindPeerMediaCall(call, fallbackName = 'Participant') {
     const remotePeerId = call.peer;
-    const entry = createOrUpdateRemoteTile(remotePeerId, fallbackName, false);
+    const entry = createOrUpdateRemoteTile(remotePeerId, fallbackName, false, false);
     entry.mediaCall = call;
 
     call.on('stream', (remoteStream) => {
@@ -1052,42 +1168,77 @@ function connectToPeerJSNetwork() {
         }
 
         const hostPeerId = getHostPeerId(state.roomId);
+        const activeReg = getActiveRoomsRegistry()[state.roomId];
         let settled = false;
 
-        const hostCandidate = new Peer(hostPeerId, peerConfig);
+        // If this Room ID already has an active meeting registered with matching credentials,
+        // join the existing meeting as a participant instead of trying to create a new host room.
+        const hasExistingActiveMeeting = Boolean(
+            activeReg &&
+            activeReg.passwordHash === state.passwordHash &&
+            (Date.now() - (activeReg.lastSeenAt || 0)) < 12 * 60 * 60 * 1000
+        );
 
-        hostCandidate.on('open', (id) => {
-            if (settled) return;
-            settled = true;
-            state.transportMode = 'peerjs';
-            state.role = 'host';
-            state.myPeerId = id;
-            state.peer = hostCandidate;
+        if (hasExistingActiveMeeting) {
+            joinAsParticipantPeerJS(hostPeerId).then(resolve).catch((joinErr) => {
+                // If the previous host cleanly exited, allow starting a fresh host session
+                clearActiveRoomRecordIfMatch(state.roomId, hostPeerId);
+                startHostPeer(hostPeerId).then(resolve).catch(reject);
+            });
+            return;
+        }
 
-            setupHostPeerListeners();
-            enterRoomUI();
-            els.connectionStateLabel.textContent = 'Room hosted • Waiting for participants to join...';
-            setJoinLoading(false);
-            resolve();
-        });
+        startHostPeer(hostPeerId).then(resolve).catch(reject);
 
-        hostCandidate.on('error', (err) => {
-            if (settled) return;
+        function startHostPeer(targetHostPeerId) {
+            return new Promise((resHost, rejHost) => {
+                const hostCandidate = new Peer(targetHostPeerId, peerConfig);
 
-            if (err.type === 'unavailable-id') {
-                settled = true;
-                try { hostCandidate.destroy(); } catch (e) {}
-                joinAsParticipantPeerJS(hostPeerId).then(resolve).catch(reject);
-            } else if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error' || err.type === 'socket-closed') {
-                settled = true;
-                try { hostCandidate.destroy(); } catch (e) {}
-                reject(new Error('PEERJS_NETWORK_BLOCKED'));
-            } else {
-                settled = true;
-                try { hostCandidate.destroy(); } catch (e) {}
-                reject(new Error(`P2P signaling error (${err.type}). Please try again.`));
-            }
-        });
+                hostCandidate.on('open', (id) => {
+                    if (settled) return;
+                    settled = true;
+                    state.transportMode = 'peerjs';
+                    state.role = 'host';
+                    state.myPeerId = id;
+                    state.peer = hostCandidate;
+
+                    setActiveRoomRecord(state.roomId, {
+                        hostPeerId: id,
+                        roomName: state.roomName,
+                        passwordHash: state.passwordHash
+                    });
+
+                    setupHostPeerListeners();
+                    enterRoomUI();
+                    els.connectionStateLabel.textContent = 'Room hosted • Waiting for participants to join...';
+                    setJoinLoading(false);
+                    resHost();
+                });
+
+                hostCandidate.on('error', (err) => {
+                    if (settled) return;
+
+                    if (err.type === 'unavailable-id') {
+                        settled = true;
+                        try { hostCandidate.destroy(); } catch (e) {}
+                        setActiveRoomRecord(state.roomId, {
+                            hostPeerId: targetHostPeerId,
+                            roomName: state.roomName,
+                            passwordHash: state.passwordHash
+                        });
+                        joinAsParticipantPeerJS(targetHostPeerId).then(resHost).catch(rejHost);
+                    } else if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error' || err.type === 'socket-closed') {
+                        settled = true;
+                        try { hostCandidate.destroy(); } catch (e) {}
+                        rejHost(new Error('PEERJS_NETWORK_BLOCKED'));
+                    } else {
+                        settled = true;
+                        try { hostCandidate.destroy(); } catch (e) {}
+                        rejHost(new Error(`P2P signaling error (${err.type}). Please try again.`));
+                    }
+                });
+            });
+        }
     });
 }
 
@@ -1120,10 +1271,11 @@ function setupHostPeerListeners() {
                     const roster = Array.from(state.peers.values()).map(p => ({
                         peerId: p.peerId,
                         displayName: p.displayName,
-                        isMicMuted: false
+                        isMicMuted: !!p.isMicMuted,
+                        isCamOff: !!p.isCamOff
                     }));
 
-                    const entry = createOrUpdateRemoteTile(guestId, guestName, !!payload.isMicMuted);
+                    const entry = createOrUpdateRemoteTile(guestId, guestName, !!payload.isMicMuted, !!payload.isCamOff);
                     entry.dataConn = conn;
                     bindPeerDataConnection(conn);
 
@@ -1133,7 +1285,8 @@ function setupHostPeerListeners() {
                                 type: 'PEER_JOINED',
                                 peerId: guestId,
                                 displayName: guestName,
-                                isMicMuted: !!payload.isMicMuted
+                                isMicMuted: !!payload.isMicMuted,
+                                isCamOff: !!payload.isCamOff
                             });
                         }
                     });
@@ -1143,6 +1296,7 @@ function setupHostPeerListeners() {
                         hostPeerId: state.myPeerId,
                         hostName: state.displayName,
                         hostMicMuted: state.isMicMuted,
+                        hostCamOff: state.isCamOff,
                         roomName: state.roomName,
                         scheduledTime: state.scheduledTime,
                         scheduledDuration: state.scheduledDuration,
@@ -1191,14 +1345,15 @@ function joinAsParticipantPeerJS(hostPeerId) {
                     try { guestPeer.destroy(); } catch (e) {}
                     reject(new Error('Host did not respond in time. Please verify the Room ID and try again.'));
                 }
-            }, 12000);
+            }, 9000);
 
             hostConn.on('open', () => {
                 hostConn.send({
                     type: 'AUTH_REQUEST',
                     passwordHash: state.passwordHash,
                     displayName: state.displayName,
-                    isMicMuted: state.isMicMuted
+                    isMicMuted: state.isMicMuted,
+                    isCamOff: state.isCamOff
                 });
             });
 
@@ -1233,16 +1388,21 @@ function joinAsParticipantPeerJS(hostPeerId) {
                             state.scheduledDuration = payload.scheduledDuration || 30;
                         }
 
-                        const hostEntry = createOrUpdateRemoteTile(hostPeerId, payload.hostName || 'Host', !!payload.hostMicMuted);
+                        const hostEntry = createOrUpdateRemoteTile(
+                            hostPeerId,
+                            payload.hostName || 'Host',
+                            !!payload.hostMicMuted,
+                            !!payload.hostCamOff
+                        );
                         hostEntry.dataConn = hostConn;
 
                         enterRoomUI();
-                        els.connectionStateLabel.textContent = 'Authenticated • Connecting video & audio...';
+                        els.connectionStateLabel.textContent = 'Reconnected to existing room • Syncing media...';
 
                         if (Array.isArray(payload.peers)) {
                             payload.peers.forEach(p => {
                                 if (p.peerId && p.peerId !== myId) {
-                                    connectDirectToMeshPeer(p.peerId, p.displayName, !!p.isMicMuted, true);
+                                    connectDirectToMeshPeer(p.peerId, p.displayName, !!p.isMicMuted, !!p.isCamOff, true);
                                 }
                             });
                         }
@@ -1255,7 +1415,12 @@ function joinAsParticipantPeerJS(hostPeerId) {
 
                 if (payload.type === 'PEER_JOINED') {
                     if (payload.peerId && payload.peerId !== state.myPeerId) {
-                        createOrUpdateRemoteTile(payload.peerId, payload.displayName || 'Participant', !!payload.isMicMuted);
+                        createOrUpdateRemoteTile(
+                            payload.peerId,
+                            payload.displayName || 'Participant',
+                            !!payload.isMicMuted,
+                            !!payload.isCamOff
+                        );
                         showToast(`${payload.displayName || 'Participant'} joined the room.`, 'info');
                     }
                     return;
@@ -1274,13 +1439,14 @@ function joinAsParticipantPeerJS(hostPeerId) {
 
         guestPeer.on('connection', (peerConn) => {
             peerConn.on('open', () => {
-                const entry = createOrUpdateRemoteTile(peerConn.peer, 'Participant', false);
+                const entry = createOrUpdateRemoteTile(peerConn.peer, 'Participant', false, false);
                 entry.dataConn = peerConn;
                 bindPeerDataConnection(peerConn);
                 peerConn.send({
                     type: 'PEER_INTRO',
                     displayName: state.displayName,
-                    isMicMuted: state.isMicMuted
+                    isMicMuted: state.isMicMuted,
+                    isCamOff: state.isCamOff
                 });
             });
         });
@@ -1306,8 +1472,8 @@ function joinAsParticipantPeerJS(hostPeerId) {
     });
 }
 
-function connectDirectToMeshPeer(targetPeerId, targetName, isMicMuted, initiateMediaCall) {
-    const entry = createOrUpdateRemoteTile(targetPeerId, targetName, isMicMuted);
+function connectDirectToMeshPeer(targetPeerId, targetName, isMicMuted, isCamOff, initiateMediaCall) {
+    const entry = createOrUpdateRemoteTile(targetPeerId, targetName, isMicMuted, isCamOff);
     if (!state.peer) return;
 
     const conn = state.peer.connect(targetPeerId, { reliable: true });
@@ -1317,7 +1483,8 @@ function connectDirectToMeshPeer(targetPeerId, targetName, isMicMuted, initiateM
         conn.send({
             type: 'PEER_INTRO',
             displayName: state.displayName,
-            isMicMuted: state.isMicMuted
+            isMicMuted: state.isMicMuted,
+            isCamOff: state.isCamOff
         });
     });
 
@@ -1348,7 +1515,7 @@ function connectViaLocalBroadcastChannel() {
 
                 if (msg.type === 'MESH_HELLO') {
                     if (msg.passwordHash && msg.passwordHash !== state.passwordHash) return;
-                    const peerInfo = createOrUpdateRemoteTile(msg.fromPeerId, msg.displayName || 'Participant', !!msg.isMicMuted);
+                    const peerInfo = createOrUpdateRemoteTile(msg.fromPeerId, msg.displayName || 'Participant', !!msg.isMicMuted, !!msg.isCamOff);
                     if (peerInfo.videoEl && !peerInfo.videoEl.srcObject) {
                         peerInfo.videoEl.srcObject = createSimulatedVideoStream();
                         if (peerInfo.placeholderEl) peerInfo.placeholderEl.classList.add('hidden');
@@ -1362,6 +1529,7 @@ function connectViaLocalBroadcastChannel() {
                         targetPeerId: msg.fromPeerId,
                         displayName: state.displayName,
                         isMicMuted: state.isMicMuted,
+                        isCamOff: state.isCamOff,
                         roomName: state.roomName,
                         scheduledTime: state.scheduledTime,
                         scheduledDuration: state.scheduledDuration
@@ -1379,7 +1547,7 @@ function connectViaLocalBroadcastChannel() {
                         state.scheduledTime = msg.scheduledTime;
                         state.scheduledDuration = msg.scheduledDuration || 30;
                     }
-                    const peerInfo = createOrUpdateRemoteTile(msg.fromPeerId, msg.displayName || 'Participant', !!msg.isMicMuted);
+                    const peerInfo = createOrUpdateRemoteTile(msg.fromPeerId, msg.displayName || 'Participant', !!msg.isMicMuted, !!msg.isCamOff);
                     if (peerInfo.videoEl && !peerInfo.videoEl.srcObject) {
                         peerInfo.videoEl.srcObject = createSimulatedVideoStream();
                         if (peerInfo.placeholderEl) peerInfo.placeholderEl.classList.add('hidden');
@@ -1403,7 +1571,8 @@ function connectViaLocalBroadcastChannel() {
                 fromPeerId: state.myPeerId,
                 passwordHash: state.passwordHash,
                 displayName: state.displayName,
-                isMicMuted: state.isMicMuted
+                isMicMuted: state.isMicMuted,
+                isCamOff: state.isCamOff
             });
         }
 
@@ -1436,7 +1605,7 @@ function broadcastToAllPeers(messageObj) {
 
 function handlePeerDataMessage(senderPeerId, payload) {
     if (payload.type === 'PEER_INTRO') {
-        createOrUpdateRemoteTile(senderPeerId, payload.displayName || 'Participant', !!payload.isMicMuted);
+        createOrUpdateRemoteTile(senderPeerId, payload.displayName || 'Participant', !!payload.isMicMuted, !!payload.isCamOff);
     } else if (payload.type === 'CHAT_MESSAGE') {
         appendChatMessage({
             senderName: payload.senderName,
@@ -1456,6 +1625,8 @@ function handlePeerDataMessage(senderPeerId, payload) {
         });
     } else if (payload.type === 'MIC_STATUS') {
         updateRemotePeerMicUI(senderPeerId, !!payload.isMuted);
+    } else if (payload.type === 'CAM_STATUS') {
+        updateRemotePeerCamUI(senderPeerId, !!payload.isCamOff);
     } else if (payload.type === 'LEAVE_NOTICE') {
         const entry = state.peers.get(senderPeerId);
         const leftName = entry ? entry.displayName : 'Participant';
@@ -1944,6 +2115,9 @@ function toggleCamera() {
     els.btnToggleCam.classList.toggle('bg-rose-500/20', state.isCamOff);
     els.btnToggleCam.classList.toggle('border-rose-500/40', state.isCamOff);
     els.localCamOffOverlay.classList.toggle('hidden', !state.isCamOff);
+    if (window.lucide) lucide.createIcons();
+
+    broadcastToAllPeers({ type: 'CAM_STATUS', isCamOff: state.isCamOff });
 }
 
 async function toggleScreenShare() {
@@ -2061,6 +2235,10 @@ function leaveRoom(notifyPeers = true) {
     if (state.scheduleIntervalId) {
         clearInterval(state.scheduleIntervalId);
         state.scheduleIntervalId = null;
+    }
+
+    if (state.role === 'host' && state.roomId) {
+        clearActiveRoomRecordIfMatch(state.roomId, state.myPeerId);
     }
 
     if (notifyPeers) {
