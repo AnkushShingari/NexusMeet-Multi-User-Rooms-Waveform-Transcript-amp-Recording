@@ -9,7 +9,6 @@
     <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script>
-        // Configure Tailwind CSS dark mode, Inter typography, and custom slate shades
         tailwind.config = {
             darkMode: 'class',
             theme: {
@@ -77,10 +76,7 @@
                     <span id="auth-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
                     <span id="auth-status-text">Initializing serverless P2P signaling...</span>
                 </div>
-                <button type="button" id="toggle-local-mesh-btn" title="Force instant local/tab mesh without waiting for external PeerJS broker"
-                    class="text-[11px] px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-indigo-400 border border-slate-700/70 font-medium transition cursor-pointer">
-                    Auto P2P
-                </button>
+                <span class="text-[11px] text-indigo-400 font-medium">WebRTC P2P</span>
             </div>
 
             <!-- Error Alert Box -->
