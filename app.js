@@ -567,7 +567,6 @@ async function acquireLocalMedia() {
     }
 
     try {
-        // Attempt full HD camera + microphone first
         const stream = await navigator.mediaDevices.getUserMedia({
             video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
             audio: true
@@ -576,8 +575,6 @@ async function acquireLocalMedia() {
     } catch (err) {
         console.warn('Primary getUserMedia failed, trying basic constraints / audio-only fallback:', err);
 
-        // If another tab or app is holding the camera (NotReadableError / OverconstrainedError),
-        // try basic video constraints first, then audio-only + canvas video track.
         try {
             const basicVideoStream = await navigator.mediaDevices.getUserMedia({
                 video: true,
@@ -863,7 +860,6 @@ function updateMultiUserGrid() {
 }
 
 function createOrUpdateRemoteTile(peerId, displayName, isMicMuted = false) {
-    // Prevent creating duplicate tiles for the local user or an already-tracked peer
     if (!peerId || peerId === state.myPeerId) {
         return null;
     }
@@ -879,7 +875,6 @@ function createOrUpdateRemoteTile(peerId, displayName, isMicMuted = false) {
         return entry;
     }
 
-    // Also deduplicate if a stale peer entry with the exact same display name already exists
     const normalizedName = (displayName || '').trim().toLowerCase();
     if (normalizedName && normalizedName !== 'participant' && normalizedName !== 'peer') {
         for (const [existingId, existingEntry] of state.peers.entries()) {
@@ -1059,7 +1054,6 @@ function connectToPeerJSNetwork() {
         const hostPeerId = getHostPeerId(state.roomId);
         let settled = false;
 
-        // First attempt to claim the deterministic Room Host ID
         const hostCandidate = new Peer(hostPeerId, peerConfig);
 
         hostCandidate.on('open', (id) => {
@@ -1080,7 +1074,6 @@ function connectToPeerJSNetwork() {
         hostCandidate.on('error', (err) => {
             if (settled) return;
 
-            // 'unavailable-id' means a Host is already online -> Join as Participant!
             if (err.type === 'unavailable-id') {
                 settled = true;
                 try { hostCandidate.destroy(); } catch (e) {}
@@ -1114,7 +1107,6 @@ function setupHostPeerListeners() {
                     const guestId = conn.peer;
                     const guestName = (payload.displayName || 'Participant').trim();
 
-                    // If this peer or display name was already connected, clean up the old entry first
                     if (state.peers.has(guestId)) {
                         removeRemotePeer(guestId);
                     }
@@ -1125,7 +1117,6 @@ function setupHostPeerListeners() {
                         }
                     });
 
-                    // Gather existing roster before adding new guest
                     const roster = Array.from(state.peers.values()).map(p => ({
                         peerId: p.peerId,
                         displayName: p.displayName,
@@ -1136,7 +1127,6 @@ function setupHostPeerListeners() {
                     entry.dataConn = conn;
                     bindPeerDataConnection(conn);
 
-                    // Notify existing guests so they establish direct mesh connections with the newcomer
                     state.peers.forEach((existingPeer, existingId) => {
                         if (existingId !== guestId && existingPeer.dataConn && existingPeer.dataConn.open) {
                             existingPeer.dataConn.send({
@@ -1148,7 +1138,6 @@ function setupHostPeerListeners() {
                         }
                     });
 
-                    // Send welcome + room details + schedule + active peer list to new guest
                     conn.send({
                         type: 'AUTH_ACCEPTED',
                         hostPeerId: state.myPeerId,
@@ -1160,7 +1149,6 @@ function setupHostPeerListeners() {
                         peers: roster
                     });
 
-                    // Call newcomer with Host's audio/video stream
                     const call = state.peer.call(guestId, state.localStream, {
                         metadata: { displayName: state.displayName }
                     });
@@ -1251,7 +1239,6 @@ function joinAsParticipantPeerJS(hostPeerId) {
                         enterRoomUI();
                         els.connectionStateLabel.textContent = 'Authenticated • Connecting video & audio...';
 
-                        // Connect directly to any other participants already in the room
                         if (Array.isArray(payload.peers)) {
                             payload.peers.forEach(p => {
                                 if (p.peerId && p.peerId !== myId) {
@@ -1285,7 +1272,6 @@ function joinAsParticipantPeerJS(hostPeerId) {
             });
         });
 
-        // Handle incoming DataChannels from peer-to-peer mesh members
         guestPeer.on('connection', (peerConn) => {
             peerConn.on('open', () => {
                 const entry = createOrUpdateRemoteTile(peerConn.peer, 'Participant', false);
@@ -1299,7 +1285,6 @@ function joinAsParticipantPeerJS(hostPeerId) {
             });
         });
 
-        // Answer incoming WebRTC media streams from Host or other mesh participants
         guestPeer.on('call', (call) => {
             const callerName = call.metadata?.displayName || 'Participant';
             call.answer(state.localStream);
@@ -1978,7 +1963,6 @@ async function toggleScreenShare() {
         state.screenStream = screenStream;
         state.isScreenSharing = true;
 
-        // Replace outgoing video track on all active WebRTC peer connections
         state.peers.forEach((entry) => {
             const pc = entry.mediaCall?.peerConnection;
             if (pc) {
